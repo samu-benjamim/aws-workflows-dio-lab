@@ -1,0 +1,287 @@
+{
+  "Comment": "Pipeline completo de processamento de pedido - Lab DIO AWS Step Functions",
+  "StartAt": "ValidarPedido",
+  "States": {
+
+    "ValidarPedido": {
+      "Type": "Task",
+      "Comment": "Valida os dados do pedido recebido (itens, endereço, cliente)",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:validar-pedido",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["PedidoInvalidoError"],
+          "Next": "NotificarPedidoInvalido",
+          "ResultPath": "$.erro"
+        },
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "FalhaGenericaValidacao",
+          "ResultPath": "$.erro"
+        }
+      ],
+      "Next": "ProcessarPagamento"
+    },
+
+    "NotificarPedidoInvalido": {
+      "Type": "Task",
+      "Comment": "Notifica o cliente que o pedido contém dados inválidos",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notificar-cliente",
+      "Parameters": {
+        "tipo": "PEDIDO_INVALIDO",
+        "mensagem": "Seu pedido não pôde ser processado. Verifique os dados e tente novamente.",
+        "pedidoId.$": "$.pedidoId",
+        "clienteEmail.$": "$.clienteEmail"
+      },
+      "Next": "PedidoInvalido"
+    },
+
+    "PedidoInvalido": {
+      "Type": "Fail",
+      "Error": "PedidoInvalidoError",
+      "Cause": "O pedido foi recusado por dados inválidos."
+    },
+
+    "FalhaGenericaValidacao": {
+      "Type": "Fail",
+      "Error": "ErroValidacao",
+      "Cause": "Erro inesperado durante a validação do pedido."
+    },
+
+    "ProcessarPagamento": {
+      "Type": "Task",
+      "Comment": "Processa o pagamento via gateway financeiro",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:processar-pagamento",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException"],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 2,
+          "BackoffRate": 1.5
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["PagamentoRecusadoError"],
+          "Next": "NotificarPagamentoRecusado",
+          "ResultPath": "$.erro"
+        },
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "FalhaGenericaPagamento",
+          "ResultPath": "$.erro"
+        }
+      ],
+      "Next": "VerificarStatusPagamento"
+    },
+
+    "VerificarStatusPagamento": {
+      "Type": "Choice",
+      "Comment": "Verifica o status retornado pelo gateway de pagamento",
+      "Choices": [
+        {
+          "Variable": "$.statusPagamento",
+          "StringEquals": "APROVADO",
+          "Next": "ProcessarParalelo"
+        },
+        {
+          "Variable": "$.statusPagamento",
+          "StringEquals": "PENDENTE",
+          "Next": "AguardarConfirmacaoPagamento"
+        }
+      ],
+      "Default": "NotificarPagamentoRecusado"
+    },
+
+    "AguardarConfirmacaoPagamento": {
+      "Type": "Wait",
+      "Comment": "Aguarda até 30 minutos pela confirmação assíncrona do pagamento",
+      "Seconds": 1800,
+      "Next": "ProcessarParalelo"
+    },
+
+    "NotificarPagamentoRecusado": {
+      "Type": "Task",
+      "Comment": "Notifica o cliente que o pagamento foi recusado",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notificar-cliente",
+      "Parameters": {
+        "tipo": "PAGAMENTO_RECUSADO",
+        "mensagem": "Seu pagamento foi recusado. Verifique os dados do cartão e tente novamente.",
+        "pedidoId.$": "$.pedidoId",
+        "clienteEmail.$": "$.clienteEmail"
+      },
+      "Next": "PagamentoRecusado"
+    },
+
+    "PagamentoRecusado": {
+      "Type": "Fail",
+      "Error": "PagamentoRecusadoError",
+      "Cause": "O pagamento foi recusado pelo gateway financeiro."
+    },
+
+    "FalhaGenericaPagamento": {
+      "Type": "Fail",
+      "Error": "ErroPagamento",
+      "Cause": "Erro inesperado durante o processamento do pagamento."
+    },
+
+    "ProcessarParalelo": {
+      "Type": "Parallel",
+      "Comment": "Executa simultaneamente: preparar envio + emitir nota fiscal + notificar cliente",
+      "Branches": [
+
+        {
+          "StartAt": "PrepararEnvio",
+          "States": {
+            "PrepararEnvio": {
+              "Type": "Task",
+              "Comment": "Reserva o estoque e gera a ordem de separação no armazém",
+              "Resource": "arn:aws:lambda:us-east-1:123456789012:function:preparar-envio",
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "IntervalSeconds": 3,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2
+                }
+              ],
+              "End": true
+            }
+          }
+        },
+
+        {
+          "StartAt": "EmitirNotaFiscal",
+          "States": {
+            "EmitirNotaFiscal": {
+              "Type": "Task",
+              "Comment": "Emite a nota fiscal eletrônica junto à SEFAZ",
+              "Resource": "arn:aws:lambda:us-east-1:123456789012:function:emitir-nota-fiscal",
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "IntervalSeconds": 5,
+                  "MaxAttempts": 3,
+                  "BackoffRate": 2
+                }
+              ],
+              "End": true
+            }
+          }
+        },
+
+        {
+          "StartAt": "NotificarPedidoConfirmado",
+          "States": {
+            "NotificarPedidoConfirmado": {
+              "Type": "Task",
+              "Comment": "Envia e-mail/SMS confirmando o pedido ao cliente",
+              "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notificar-cliente",
+              "Parameters": {
+                "tipo": "PEDIDO_CONFIRMADO",
+                "mensagem": "Seu pedido foi confirmado e está sendo preparado para envio!",
+                "pedidoId.$": "$.pedidoId",
+                "clienteEmail.$": "$.clienteEmail"
+              },
+              "End": true
+            }
+          }
+        }
+
+      ],
+      "Next": "AguardarEntrega",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "FalhaProcessamentoParalelo",
+          "ResultPath": "$.erro"
+        }
+      ]
+    },
+
+    "AguardarEntrega": {
+      "Type": "Wait",
+      "Comment": "Aguarda 48 horas para verificar a confirmação de entrega",
+      "Seconds": 172800,
+      "Next": "VerificarEntrega"
+    },
+
+    "VerificarEntrega": {
+      "Type": "Task",
+      "Comment": "Consulta a transportadora para verificar o status da entrega",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:verificar-entrega",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Next": "StatusEntrega"
+    },
+
+    "StatusEntrega": {
+      "Type": "Choice",
+      "Comment": "Verifica se o pedido foi entregue ou está em atraso",
+      "Choices": [
+        {
+          "Variable": "$.statusEntrega",
+          "StringEquals": "ENTREGUE",
+          "Next": "NotificarEntregaRealizada"
+        },
+        {
+          "Variable": "$.statusEntrega",
+          "StringEquals": "EM_TRANSITO",
+          "Next": "AguardarEntrega"
+        }
+      ],
+      "Default": "NotificarAtrasoEntrega"
+    },
+
+    "NotificarEntregaRealizada": {
+      "Type": "Task",
+      "Comment": "Notifica o cliente sobre a entrega bem-sucedida",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notificar-cliente",
+      "Parameters": {
+        "tipo": "ENTREGA_REALIZADA",
+        "mensagem": "Seu pedido foi entregue com sucesso! Obrigado pela preferência.",
+        "pedidoId.$": "$.pedidoId",
+        "clienteEmail.$": "$.clienteEmail"
+      },
+      "Next": "PedidoConcluido"
+    },
+
+    "NotificarAtrasoEntrega": {
+      "Type": "Task",
+      "Comment": "Notifica o cliente sobre o atraso na entrega",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notificar-cliente",
+      "Parameters": {
+        "tipo": "ATRASO_ENTREGA",
+        "mensagem": "Identificamos um atraso na entrega do seu pedido. Nossa equipe já está acompanhando.",
+        "pedidoId.$": "$.pedidoId",
+        "clienteEmail.$": "$.clienteEmail"
+      },
+      "Next": "PedidoConcluido"
+    },
+
+    "FalhaProcessamentoParalelo": {
+      "Type": "Fail",
+      "Error": "ErroProcessamentoParalelo",
+      "Cause": "Falha durante o processamento paralelo de envio, nota fiscal ou notificação."
+    },
+
+    "PedidoConcluido": {
+      "Type": "Succeed",
+      "Comment": "Fluxo concluído com sucesso — pedido processado e entregue."
+    }
+
+  }
+}

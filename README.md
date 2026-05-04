@@ -233,10 +233,6 @@ O Step Functions oferece um **gráfico de fluxo interativo** no console AWS onde
 ├── 📄 README.md                    ← Este arquivo (documentação principal)
 ├── 📁 state-machines/              ← Definições ASL dos workflows
 │   └── pedido-workflow.json
-└── 📁 images/                      ← Capturas de tela do laboratório
-    ├── 01-criacao-state-machine.png
-    ├── 02-workflow-studio.png
-    └── 03-execucao-sucesso.png
 ```
 
 ---
@@ -251,10 +247,3 @@ O Step Functions oferece um **gráfico de fluxo interativo** no console AWS onde
 
 ---
 
-## 👨‍💻 Autor
-
-Feito com 💙 durante os estudos na [DIO](https://www.dio.me/) — Plataforma de Educação em Tecnologia.
-
----
-
-> *"Automatize o previsível para ter energia para o imprevisível."*
